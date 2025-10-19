@@ -135,6 +135,10 @@ similar_towns/
 
 EU LAU 2024 dataset aligned with NUTS 2024, published by Eurostat.
 
+Source: [Eurostat - Local Administrative Units (LAU)](https://ec.europa.eu/eurostat/web/nuts/local-administrative-units)
+
+The dataset includes detailed information on local administrative units across EU countries, including population data, geographic codes, and territorial relationships.
+
 ## License
 
 This project is for educational and research purposes.
