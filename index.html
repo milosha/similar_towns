@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EU LAUs Beeswarm Chart</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 10px;
+        }
+
+        .subtitle {
+            text-align: center;
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 14px;
+        }
+
+        #chart {
+            background-color: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            padding: 20px;
+            margin: 0 auto;
+            width: 100%;
+        }
+
+        #chart svg {
+            width: 100%;
+            height: auto;
+        }
+
+        .dot {
+            stroke: white;
+            stroke-width: 0.5;
+            opacity: 0.7;
+            cursor: pointer;
+        }
+
+        .dot:hover {
+            opacity: 1;
+            stroke-width: 1.5;
+        }
+
+        .axis text {
+            font-size: 11px;
+        }
+
+        .axis path,
+        .axis line {
+            stroke: #ddd;
+        }
+
+        .tooltip {
+            position: absolute;
+            background-color: rgba(0, 0, 0, 0.9);
+            color: white;
+            padding: 12px;
+            border-radius: 6px;
+            font-size: 12px;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.2s;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            max-width: 300px;
+        }
+
+        .tooltip.show {
+            opacity: 1;
+        }
+
+        .tooltip-title {
+            font-weight: bold;
+            margin-bottom: 6px;
+            font-size: 13px;
+        }
+
+        .tooltip-item {
+            margin: 3px 0;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 50px;
+            font-size: 18px;
+            color: #666;
+        }
+
+        .stats {
+            text-align: center;
+            margin-bottom: 20px;
+            color: #666;
+            font-size: 13px;
+        }
+
+        .container {
+            display: flex;
+            gap: 20px;
+            max-width: 100%;
+        }
+
+        .sidebar {
+            background-color: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            padding: 20px;
+            min-width: 250px;
+            max-height: 800px;
+            overflow-y: auto;
+        }
+
+        .sidebar h3 {
+            margin-top: 0;
+            margin-bottom: 15px;
+            color: #333;
+            font-size: 16px;
+        }
+
+        .country-list {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .country-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .country-item input[type="checkbox"] {
+            cursor: pointer;
+        }
+
+        .country-item label {
+            cursor: pointer;
+            font-size: 13px;
+            color: #333;
+            flex: 1;
+        }
+
+        .country-count {
+            font-size: 11px;
+            color: #999;
+        }
+
+        .controls {
+            margin-bottom: 15px;
+            padding-bottom: 15px;
+            border-bottom: 1px solid #eee;
+        }
+
+        .controls button {
+            padding: 6px 12px;
+            margin-right: 5px;
+            border: 1px solid #ddd;
+            background-color: #f8f8f8;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 12px;
+        }
+
+        .controls button:hover {
+            background-color: #e8e8e8;
+        }
+
+        .chart-container {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 100px 20px;
+            color: #999;
+        }
+
+        .empty-state h3 {
+            margin-bottom: 10px;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+    <h1>EU Local Administrative Units (LAUs)</h1>
+    <div class="subtitle">Population Distribution by Country and Size (Population ≥ 5,000)</div>
+    <div id="stats" class="stats"></div>
+    <div class="container">
+        <div class="sidebar">
+            <h3>Select Countries</h3>
+            <div class="controls">
+                <button id="selectAll">Select All</button>
+                <button id="deselectAll">Deselect All</button>
+            </div>
+            <div id="countryList" class="country-list">
+                <div class="loading">Loading...</div>
+            </div>
+        </div>
+        <div class="chart-container">
+            <div id="chart">
+                <div class="empty-state">
+                    <h3>Select countries to display</h3>
+                    <p>Use the checkboxes on the left to choose which countries to visualize.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="tooltip" id="tooltip"></div>
+
+    <script>
+        // Configuration
+        const margin = { top: 40, right: 40, bottom: 100, left: 120 };
+        const dotRadius = 3;
+
+        let allData = [];
+        let selectedCountries = new Set();
+        let buckets = [];
+        let allCountries = [];
+
+        // Load data
+        d3.json('data/laus.json').then(data => {
+            console.log('Loaded', data.length, 'LAUs');
+            allData = data;
+
+            // Get unique countries
+            allCountries = [...new Set(data.map(d => d.COUNTRY))].sort();
+
+            // Get unique buckets (properly deduplicated by ID)
+            const bucketMap = new Map();
+            data.forEach(d => {
+                if (d.BUCKET10KID > 0) { // Remove N/A buckets
+                    bucketMap.set(d.BUCKET10KID, { id: d.BUCKET10KID, label: d.BUCKET10K });
+                }
+            });
+            buckets = Array.from(bucketMap.values()).sort((a, b) => a.id - b.id);
+
+            console.log('Unique buckets:', buckets.length);
+
+            // Create country checkboxes
+            const countryList = d3.select('#countryList');
+            countryList.html('');
+
+            // Count LAUs per country
+            const countryLauCounts = new Map();
+            allCountries.forEach(country => {
+                countryLauCounts.set(country, data.filter(d => d.COUNTRY === country).length);
+            });
+
+            allCountries.forEach(country => {
+                const item = countryList.append('div')
+                    .attr('class', 'country-item');
+
+                const checkbox = item.append('input')
+                    .attr('type', 'checkbox')
+                    .attr('id', `country-${country}`)
+                    .attr('value', country)
+                    .on('change', function() {
+                        if (this.checked) {
+                            selectedCountries.add(country);
+                        } else {
+                            selectedCountries.delete(country);
+                        }
+                        updateChart();
+                    });
+
+                item.append('label')
+                    .attr('for', `country-${country}`)
+                    .html(`${country} <span class="country-count">(${countryLauCounts.get(country)})</span>`);
+            });
+
+            // Select All button
+            d3.select('#selectAll').on('click', () => {
+                allCountries.forEach(country => {
+                    selectedCountries.add(country);
+                    d3.select(`#country-${country}`).property('checked', true);
+                });
+                updateChart();
+            });
+
+            // Deselect All button
+            d3.select('#deselectAll').on('click', () => {
+                selectedCountries.clear();
+                allCountries.forEach(country => {
+                    d3.select(`#country-${country}`).property('checked', false);
+                });
+                updateChart();
+            });
+
+            console.log('Ready - select countries to display chart');
+        }).catch(error => {
+            console.error('Error loading data:', error);
+            d3.select('#chart').html(`
+                <div class="loading" style="color: red;">
+                    Error loading data. Please make sure data/laus.json exists and is accessible.
+                </div>
+            `);
+        });
+
+        function updateChart() {
+            const chartDiv = d3.select('#chart');
+            chartDiv.html('');
+
+            if (selectedCountries.size === 0) {
+                chartDiv.html(`
+                    <div class="empty-state">
+                        <h3>Select countries to display</h3>
+                        <p>Use the checkboxes on the left to choose which countries to visualize.</p>
+                    </div>
+                `);
+                d3.select('#stats').html('');
+                return;
+            }
+
+            // Filter data for selected countries
+            const countries = [...selectedCountries].sort();
+            const filteredData = allData.filter(d => selectedCountries.has(d.COUNTRY));
+
+            // Get only buckets that have data in filtered dataset
+            const activeBucketIds = new Set(filteredData.map(d => d.BUCKET10KID));
+            const activeBuckets = buckets.filter(b => activeBucketIds.has(b.id));
+
+            // Update stats
+            d3.select('#stats').html(`
+                ${filteredData.length.toLocaleString()} LAUs from ${countries.length} selected countries
+                across ${activeBuckets.length} population buckets
+            `);
+
+            // Set dimensions based on container width
+            const containerWidth = chartDiv.node().getBoundingClientRect().width;
+            const width = containerWidth;
+            const height = 800;
+            const innerWidth = width - margin.left - margin.right;
+            const innerHeight = height - margin.top - margin.bottom;
+
+            // Create SVG
+            const svg = chartDiv.append('svg')
+                .attr('width', width)
+                .attr('height', height)
+                .attr('viewBox', `0 0 ${width} ${height}`)
+                .attr('preserveAspectRatio', 'xMinYMin meet');
+
+            const g = svg.append('g')
+                .attr('transform', `translate(${margin.left},${margin.top})`);
+
+            // Create scales
+            const xScale = d3.scaleBand()
+                .domain(countries)
+                .range([0, innerWidth])
+                .padding(0.1);
+
+            const yScale = d3.scaleLinear()
+                .domain([0, activeBuckets.length - 1])
+                .range([innerHeight, 0]);
+
+            // Color scale
+            const colorScale = d3.scaleSequential()
+                .domain([0, buckets.length - 1])
+                .interpolator(d3.interpolateViridis);
+
+            // Create bucket index map for active buckets only
+            const bucketIndexMap = new Map(activeBuckets.map((b, i) => [b.id, i]));
+
+            // Prepare data with positions
+            const nodes = filteredData.map(d => ({
+                ...d,
+                bucketIndex: bucketIndexMap.get(d.BUCKET10KID),
+                targetX: xScale(d.COUNTRY) + xScale.bandwidth() / 2,
+                targetY: yScale(bucketIndexMap.get(d.BUCKET10KID)),
+                x: xScale(d.COUNTRY) + xScale.bandwidth() / 2 + (Math.random() - 0.5) * 10,
+                y: yScale(bucketIndexMap.get(d.BUCKET10KID)) + (Math.random() - 0.5) * 10,
+                radius: dotRadius
+            })).filter(d => d.bucketIndex !== undefined);
+
+            // Create force simulation
+            const simulation = d3.forceSimulation(nodes)
+                .force('x', d3.forceX(d => d.targetX).strength(0.8))
+                .force('y', d3.forceY(d => d.targetY).strength(0.8))
+                .force('collision', d3.forceCollide().radius(dotRadius + 0.5))
+                .stop();
+
+            // Run simulation
+            for (let i = 0; i < 300; ++i) simulation.tick();
+
+            // Draw dots
+            const dots = g.selectAll('.dot')
+                .data(nodes)
+                .enter()
+                .append('circle')
+                .attr('class', 'dot')
+                .attr('cx', d => d.x)
+                .attr('cy', d => d.y)
+                .attr('r', dotRadius)
+                .attr('fill', d => colorScale(d.bucketIndex))
+                .on('mouseover', function(event, d) {
+                    const tooltip = d3.select('#tooltip');
+                    tooltip.classed('show', true)
+                        .html(`
+                            <div class="tooltip-title">${d['LAU NAME NATIONAL']}</div>
+                            <div class="tooltip-item">Country: ${d.COUNTRY}</div>
+                            <div class="tooltip-item">Population: ${d.POPULATION.toLocaleString()}</div>
+                            <div class="tooltip-item">Bucket: ${d.BUCKET10K}</div>
+                            ${d['LAU NAME INT'] ? `<div class="tooltip-item">Latin name: ${d['LAU NAME INT']}</div>` : ''}
+                            ${d['IS CITY'] ? `<div class="tooltip-item">📊 City aggregate</div>` : ''}
+                            <div class="tooltip-item" style="margin-top: 8px; font-style: italic; color: #aaa;">Click to search on Wikipedia</div>
+                        `)
+                        .style('left', (event.pageX + 10) + 'px')
+                        .style('top', (event.pageY - 10) + 'px');
+                })
+                .on('mouseout', function() {
+                    d3.select('#tooltip').classed('show', false);
+                })
+                .on('click', function(event, d) {
+                    // Clean up name for Wikipedia search
+                    let name = d['LAU NAME NATIONAL'];
+                    name = name.replace(/^Municipiul\s+/i, ''); // Remove "Municipiul" prefix
+                    name = name.replace(/\s*\(greater city\)\s*/i, ''); // Remove "(greater city)"
+                    name = name.trim();
+                    const searchName = encodeURIComponent(name);
+                    const wikiUrl = `https://en.wikipedia.org/w/index.php?title=Special:Search&search=${searchName}`;
+                    window.open(wikiUrl, '_blank');
+                });
+
+            // Add X axis
+            g.append('g')
+                .attr('class', 'axis')
+                .attr('transform', `translate(0,${innerHeight})`)
+                .call(d3.axisBottom(xScale))
+                .selectAll('text')
+                .attr('transform', 'rotate(-45)')
+                .style('text-anchor', 'end');
+
+            // Add Y axis
+            const yAxis = d3.axisLeft(yScale)
+                .tickValues(d3.range(activeBuckets.length))
+                .tickFormat(i => activeBuckets[i].label);
+
+            g.append('g')
+                .attr('class', 'axis')
+                .call(yAxis);
+
+            // Add axis labels
+            svg.append('text')
+                .attr('transform', `translate(${width/2},${height - 10})`)
+                .style('text-anchor', 'middle')
+                .style('font-size', '12px')
+                .style('fill', '#666')
+                .text('Country');
+
+            svg.append('text')
+                .attr('transform', 'rotate(-90)')
+                .attr('y', 15)
+                .attr('x', -height/2)
+                .style('text-anchor', 'middle')
+                .style('font-size', '12px')
+                .style('fill', '#666')
+                .text('Population Bucket');
+
+            console.log(`Chart rendered with ${filteredData.length} LAUs from ${countries.length} countries`);
+        }
+
+        // Redraw chart on window resize
+        let resizeTimeout;
+        window.addEventListener('resize', () => {
+            if (selectedCountries.size > 0) {
+                clearTimeout(resizeTimeout);
+                resizeTimeout = setTimeout(() => {
+                    updateChart();
+                }, 250);
+            }
+        });
+    </script>
+</body>
+</html>
